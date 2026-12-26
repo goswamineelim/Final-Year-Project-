@@ -1,4 +1,4 @@
-"""The proposed scheduler: proportional fair until the battery deadline is close."""
+"""The proposed scheduler: proportional fair among downloads that can finish before landing."""
 
 import math
 
@@ -7,7 +7,10 @@ from .base import Scheduler, SlotView, best
 
 
 class Endurance(Scheduler):
-    """PF first; in the endgame, protect a set of downloads that fits in the time left.
+    """Protect a set of downloads that fits in the flight time left; share the rest by PF.
+
+    While every download fits, this is plain PF. Once the drone cannot finish them all, the
+    set shrinks to those it can finish.
 
     Admission walks through users in priority order and keeps those whose time needed still
     fits the budget. ``count`` orders by shortest time and aims at finished users. ``bits``
@@ -20,7 +23,8 @@ class Endurance(Scheduler):
         self.last_admission = -1
 
     def begin_slot(self, view: SlotView) -> None:
-        if view.remaining_s > self.cfg.endgame_s or self.cfg.endgame_s == 0:
+        limit = math.inf if self.cfg.endgame_s is None else self.cfg.endgame_s
+        if view.remaining_s > limit or limit == 0:
             return
         due = view.slot - self.last_admission >= self.cfg.admission_period_slots
         if self.last_admission < 0 or due:
@@ -45,5 +49,7 @@ class Endurance(Scheduler):
         protected = [u for u in candidates if u in self.admitted]
         if protected and self.cfg.endgame_order == "srpt":
             return best(protected, {u: -view.time_needed(u) for u in protected})
+        if protected and self.cfg.endgame_order == "peak":
+            return best(protected, {u: view.peak_metric(u, group) for u in protected})
         pool = protected or candidates
         return best(pool, {u: view.pf_metric(u, group) for u in pool})

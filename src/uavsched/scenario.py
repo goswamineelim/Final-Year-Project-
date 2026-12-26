@@ -81,6 +81,10 @@ def build_scenario(cfg: SimConfig, seed: int) -> Scenario:
     if capacity <= 0:
         raise ValueError("no user can receive any data in this scenario")
     arrivals, sizes = draw_traffic(
-        cfg.traffic, traffic, n_slots, capacity * n_slots * cfg.radio.slot_s
+        cfg.traffic,
+        traffic,
+        n_slots,
+        cfg.radio.slot_s,
+        capacity * n_slots * cfg.radio.slot_s,
     )
     return scenario_from_arrays(cfg, trace, arrivals, sizes, users)

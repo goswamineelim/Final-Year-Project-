@@ -66,18 +66,22 @@ class ChannelConfig(_Base):
 class TrafficConfig(_Base):
     users: int = Field(30, ge=1, le=500)
     load: float = Field(1.0, gt=0, description="Offered bits / estimated cell capacity")
+    mean_size_mb: float | None = Field(None, gt=0, description="Overrides load when set")
     size_cv: float = Field(1.0, ge=0, description="Coefficient of variation of file size")
     arrival_window: float = Field(0.8, ge=0, le=1, description="Arrivals fall in this part of T")
+    arrival_window_s: float | None = Field(None, ge=0, description="Overrides arrival_window")
 
 
 class SchedulerConfig(_Base):
     pf_window_slots: float = Field(100.0, gt=1)
-    endgame_s: float = Field(300.0, ge=0)
+    endgame_s: float | None = Field(
+        None, ge=0, description="Protect downloads only in the last N seconds; None = always"
+    )
     admission_period_slots: int = Field(200, ge=1)
     safety_margin: float = Field(0.05, ge=0, lt=1)
     rate_smoothing: float = Field(0.02, gt=0, le=1)
     objective: Literal["count", "bits"] = "count"
-    endgame_order: Literal["srpt", "pf"] = "srpt"
+    endgame_order: Literal["srpt", "pf", "peak"] = "pf"
 
 
 class SimConfig(_Base):

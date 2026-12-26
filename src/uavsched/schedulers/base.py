@@ -28,6 +28,10 @@ class SlotView:
     def pf_metric(self, user: int, group: int) -> float:
         return float(self.rates[user, group] / max(self.average_bits[user], 1e-9))
 
+    def peak_metric(self, user: int, group: int) -> float:
+        """Rate now relative to the user's own typical rate: high at its best moments."""
+        return float(self.rates[user, group] / max(self.cell_rate_bps[user], 1e-9))
+
 
 class Scheduler(ABC):
     def __init__(self, cfg: SchedulerConfig) -> None:

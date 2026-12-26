@@ -5,7 +5,7 @@ import os
 import subprocess
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,11 +35,16 @@ class Sweep:
     parameter: str
     values: list[Any]
     label: str
+    base: dict[str, Any] = field(default_factory=dict)
+    seeds: int | None = None
+
+    def apply(self, cfg: SimConfig) -> SimConfig:
+        for key, value in self.base.items():
+            cfg = cfg.with_value(key, value)
+        return cfg
 
 
 def _flight(task: tuple[SimConfig, int, Any]) -> list[dict[str, Any]]:
-    from dataclasses import replace
-
     cfg, seed, value = task
     sc = build_scenario(cfg, seed)
     common = {

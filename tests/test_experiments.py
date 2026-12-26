@@ -50,4 +50,4 @@ def test_shipped_configs_are_valid():
     assert sweeps
     for spec in sweeps.values():
         for v in spec.values:
-            SimConfig().with_value(spec.parameter, v)
+            spec.apply(SimConfig()).with_value(spec.parameter, v)

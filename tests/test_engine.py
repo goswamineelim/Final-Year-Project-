@@ -44,7 +44,7 @@ def test_compiled_engine_matches_plain_python(name, seed):
     assert fast.prbs_used == slow.prbs_used and fast.nacks == slow.nacks
 
 
-@pytest.mark.parametrize("order", ["pf", "srpt"])
+@pytest.mark.parametrize("order", ["pf", "srpt", "peak"])
 @pytest.mark.parametrize("objective", ["count", "bits"])
 def test_endurance_options_match_reference(order, objective):
     cfg = SHORT.with_value("scheduler.endgame_order", order)
@@ -146,3 +146,28 @@ def test_missing_scheduler_name_is_reported():
 def test_link_adaptation_keeps_losses_near_the_target(name):
     sc = build_scenario(SimConfig(service_time_s=60.0), 0)
     assert 0.05 < summarize(sc, simulate(sc, name))["nack_rate"] < 0.15
+
+
+def test_default_rule_solves_the_ten_user_example():
+    sc = ten_user_scenario()
+    assert sc.cfg.scheduler.endgame_s is None
+    assert (simulate(sc, "endurance").completion_slot >= 0).sum() == 6
+
+
+def test_endurance_is_plain_pf_while_every_download_fits():
+    sc = flat_scenario([1e6] * 5, service_s=4.0)
+    a, b = simulate(sc, "endurance"), simulate(sc, "pf")
+    assert np.array_equal(a.completion_slot, b.completion_slot)
+
+
+def test_fixed_traffic_does_not_grow_with_the_battery():
+    base = SimConfig.model_validate(
+        {"traffic": {"users": 5, "mean_size_mb": 2, "arrival_window_s": 1.0}}
+    )
+    small = build_scenario(base.with_value("energy.battery_wh", 1.0), 0)
+    large = build_scenario(base.with_value("energy.battery_wh", 2.0), 0)
+    assert large.n_slots == pytest.approx(2 * small.n_slots, abs=2)
+    assert np.array_equal(small.size_bits, large.size_bits)
+    assert np.array_equal(small.arrival_slot, large.arrival_slot)
+    with pytest.raises(ValueError, match="after the drone"):
+        build_scenario(base.with_value("service_time_s", 0.5), 0)
