@@ -31,6 +31,7 @@ def simulate_reference(sc: Scenario, name: str, log: bool = False) -> Result:
     mean_share = sc.slot_share.mean()
     step_down = cfg.radio.olla_step_db
     step_up = step_down * cfg.radio.target_bler / (1 - cfg.radio.target_bler)
+    believed_j = sc.usable_energy_j * (1 + cfg.scheduler.battery_estimate_error)
     w = 1 / cfg.scheduler.pf_window_slots
 
     queue = sc.size_bits.copy()
@@ -60,7 +61,8 @@ def simulate_reference(sc: Scenario, name: str, log: bool = False) -> Result:
         if share == 0 or not active:
             continue
 
-        remaining_s = (sc.usable_energy_j - slot * sc.power_w * slot_s) / sc.power_w
+        used_j = slot * sc.power_w * slot_s
+        remaining_s = (believed_j - used_j) / sc.power_w
         view = SlotView(slot, rates, cell_rate, queue, delivered, average, active, remaining_s)
         sched.begin_slot(view)
         owner = np.full(groups, -1, dtype=np.int64)

@@ -6,13 +6,14 @@ from .endurance import Endurance
 from .max_rate import MaxRate
 from .proportional_fair import ProportionalFair
 from .round_robin import RoundRobin
-from .srpt import ShortestRemainingTime
+from .srpt import ChannelAwareSRPT, ShortestRemainingTime
 
 REGISTRY: dict[str, type[Scheduler]] = {
     "rr": RoundRobin,
     "pf": ProportionalFair,
     "mr": MaxRate,
     "srpt": ShortestRemainingTime,
+    "srpt-ca": ChannelAwareSRPT,
     "endurance": Endurance,
 }
 

@@ -10,8 +10,8 @@ from .phy import Q_MAX, Q_MIN, Q_OFFSET, Q_STEP_DB
 from .reference import OLLA_MAX_DB, OLLA_MIN_DB, Result
 from .scenario import Scenario
 
-SCHEDULERS = ("rr", "pf", "mr", "srpt", "endurance")
-_RR, _PF, _MR, _SRPT, _ENDURANCE = range(5)
+SCHEDULERS = ("rr", "pf", "mr", "srpt", "srpt-ca", "endurance")
+_RR, _PF, _MR, _SRPT, _SRPT_CA, _ENDURANCE = range(6)
 _ORDERS = ("srpt", "pf", "peak")
 _ORDER_SRPT, _, _ORDER_PEAK = range(3)
 
@@ -86,6 +86,7 @@ def _run(
     mean_share = slot_share.mean()
     used = sent = nacks = 0
     last_rr = last_admission = -1
+    arrived = False
     next_event = 0  # rebuild the active list only when it can change
 
     for slot in range(n_slots):
@@ -113,7 +114,8 @@ def _run(
                 total += rates[i, g]
             a = smoothing if seen[i] else 1.0
             cell_rate[i] = (1 - a) * cell_rate[i] + a * (total * mean_share / slot_s)
-            seen[i] = True
+            if not seen[i]:
+                seen[i] = arrived = True
         share = slot_share[slot % len(slot_share)]
         if share == 0:
             continue
@@ -126,8 +128,11 @@ def _run(
                 need[i] = queue[i] / cell_rate[i] if cell_rate[i] > 0 else np.inf
         if kind == _ENDURANCE and endgame_s > 0:
             remaining_s = (usable_j - slot * power_w * slot_s) / power_w
-            if remaining_s <= endgame_s and (last_admission < 0 or slot - last_admission >= period):
+            if remaining_s <= endgame_s and (
+                arrived or last_admission < 0 or slot - last_admission >= period
+            ):
                 last_admission = slot
+                arrived = False
                 _admit(active, n_active, need, size, remaining_s * (1 - margin), by_bits, admitted)
 
         for turn in range(groups):
@@ -145,6 +150,8 @@ def _run(
                     score = r
                 elif kind == _SRPT:
                     score = -need[i]
+                elif kind == _SRPT_CA:
+                    score = r / queue[i]
                 else:
                     first = kind == _ENDURANCE and admitted[i]
                     if first and order == _ORDER_SRPT:
@@ -205,7 +212,7 @@ def simulate(sc: Scenario, name: str) -> Result:
         sc.link.bits_per_prb,
         sc.link.threshold,
         sc.n_slots,
-        sc.usable_energy_j,
+        sc.usable_energy_j * (1 + c.scheduler.battery_estimate_error),
         sc.power_w,
         c.radio.slot_s,
         c.channel.block_slots,

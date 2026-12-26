@@ -21,13 +21,16 @@ class Endurance(Scheduler):
         super().__init__(cfg)
         self.admitted: set[int] = set()
         self.last_admission = -1
+        self.known: set[int] = set()
 
     def begin_slot(self, view: SlotView) -> None:
         limit = math.inf if self.cfg.endgame_s is None else self.cfg.endgame_s
         if view.remaining_s > limit or limit == 0:
             return
         due = view.slot - self.last_admission >= self.cfg.admission_period_slots
-        if self.last_admission < 0 or due:
+        arrived = not self.known.issuperset(view.active)
+        if self.last_admission < 0 or due or arrived:
+            self.known.update(view.active)
             self.last_admission = view.slot
             self.admitted = self._admit(view)
 

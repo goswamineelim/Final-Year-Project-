@@ -65,6 +65,14 @@ def rma_los_probability(d2d: FloatArray) -> FloatArray:
     return np.where(d2d <= 10, 1.0, np.exp(-(d2d - 10) / 1000))
 
 
+def elevation_los_probability(d2d: FloatArray, h_bs: float, h_ut: float) -> FloatArray:
+    """Al-Hourani et al. (2014) air-to-ground LOS probability, suburban parameters."""
+    a, b = 4.88, 0.43
+    angle = np.degrees(np.arctan2(h_bs - h_ut, d2d))
+    out: FloatArray = 1 / (1 + a * np.exp(-b * (angle - a)))
+    return out
+
+
 def mean_snr_db(cfg: SimConfig, d2d: FloatArray, los: BoolArray, shadow: FloatArray) -> FloatArray:
     r = cfg.radio
     loss = rma_path_loss_db(
@@ -78,7 +86,11 @@ def draw_users(cfg: SimConfig, rng: np.random.Generator, n: int) -> Users:
     """Uniform positions in the cell; line of sight and shadowing stay fixed for the flight."""
     ch = cfg.channel
     d2d = np.sqrt(rng.uniform(ch.min_distance_m**2, ch.cell_radius_m**2, n))
-    los = rng.random(n) < rma_los_probability(d2d)
+    if ch.los_model == "rma":
+        p_los = rma_los_probability(d2d)
+    else:
+        p_los = elevation_los_probability(d2d, ch.altitude_m, ch.ue_height_m)
+    los = rng.random(n) < p_los
     shadow = rng.standard_normal(n) * np.where(los, 4.0, 8.0) * ch.shadowing
     return Users(d2d, los, shadow, mean_snr_db(cfg, d2d, los, shadow))
 

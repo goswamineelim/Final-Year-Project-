@@ -24,7 +24,7 @@ class Scenario:
     n_slots: int
     usable_energy_j: float
     power_w: float
-    capacity_bps: float
+    user_rate_bps: NDArray[np.float64]  # whole-cell rate of each user, flight average
     users: Users | None = None
 
 
@@ -34,13 +34,16 @@ def _battery_j(cfg: SimConfig) -> float:
     return energy.battery_for_service_time(cfg.energy, cfg.service_time_s)
 
 
-def _capacity_bps(cfg: SimConfig, trace: NDArray[np.int8], link: LinkTables) -> float:
-    """Average cell rate when all users share the resource blocks equally."""
+def _user_rates_bps(
+    cfg: SimConfig, trace: NDArray[np.int8], link: LinkTables
+) -> NDArray[np.float64]:
+    """Average rate of each user if it had the whole cell."""
     sizes = rbg_sizes(cfg.radio.prbs)
     share = slot_fractions(cfg.radio.tdd_pattern, cfg.radio.special_dl_symbols).mean()
     step = max(1, len(trace) // 2000)
     bits = link.bits_per_prb[trace[::step].astype(np.int64) + Q_OFFSET]
-    return float((bits * sizes).sum(axis=2).mean() * share / cfg.radio.slot_s)
+    rates: NDArray[np.float64] = (bits * sizes).sum(axis=2).mean(axis=0) * share / cfg.radio.slot_s
+    return rates
 
 
 def scenario_from_arrays(
@@ -63,7 +66,7 @@ def scenario_from_arrays(
         n_slots=energy.service_slots(cfg.energy, battery, cfg.radio.slot_s),
         usable_energy_j=energy.usable_energy_j(cfg.energy, battery),
         power_w=energy.total_power_w(cfg.energy),
-        capacity_bps=_capacity_bps(cfg, trace, link),
+        user_rate_bps=_user_rates_bps(cfg, trace, link),
         users=users,
     )
 
@@ -77,7 +80,8 @@ def build_scenario(cfg: SimConfig, seed: int) -> Scenario:
     blocks = -(-n_slots // cfg.channel.block_slots)
     users = draw_users(cfg, place, cfg.traffic.users)
     trace = generate_sinr_trace(cfg, fade, users.mean_snr_db, users.los, blocks)
-    capacity = _capacity_bps(cfg, trace, build_link_tables(cfg.radio))
+    # Equal sharing of resource blocks gives the arithmetic mean of the user rates.
+    capacity = float(_user_rates_bps(cfg, trace, build_link_tables(cfg.radio)).mean())
     if capacity <= 0:
         raise ValueError("no user can receive any data in this scenario")
     arrivals, sizes = draw_traffic(

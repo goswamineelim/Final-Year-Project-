@@ -29,6 +29,10 @@ def summarize(sc: Scenario, res: Result) -> dict[str, float]:
         "useful_bits_per_joule": useful / energy,
         "raw_bits_per_joule": raw / energy,
         "unfinished_bits_share": 1 - useful / raw if raw > 0 else 0.0,
+        # Whole-cell time needed for every file, relative to the flight; above 1 is overload.
+        "airtime_load": float(
+            (sc.size_bits / np.maximum(sc.user_rate_bps, 1e3)).sum() / (sc.n_slots * slot_s)
+        ),
         "jain": jain_index(throughput),
         "mean_throughput_bps": float(throughput.mean()),
         "p5_throughput_bps": float(np.percentile(throughput, 5)),

@@ -8,8 +8,8 @@ from pathlib import Path
 import pandas as pd
 
 from .config import SimConfig, load_config
-from .experiments import load_sweep, run_grid, save_run
-from .plots import METRICS, plot_sweep
+from .experiments import current_commit, load_sweep, run_grid, save_run
+from .plots import METRICS, paired_table, plot_paired, plot_sweep
 
 
 def _table(df: pd.DataFrame) -> str:
@@ -24,8 +24,9 @@ def _config(path: str | None) -> SimConfig:
 def _run(a: argparse.Namespace) -> None:
     cfg = _config(a.config)
     seeds = range(a.first_seed, a.first_seed + a.seeds)
+    commit = current_commit()
     df = run_grid(cfg, seeds, workers=a.workers)
-    save_run(Path(a.out) / a.name, df, cfg, {"seeds": list(seeds)})
+    save_run(Path(a.out) / a.name, df, cfg, commit, {"seeds": list(seeds)})
     print(_table(df))
 
 
@@ -35,6 +36,7 @@ def _sweep(a: argparse.Namespace) -> None:
     unknown = set(a.only or []) - specs.keys()
     if unknown:
         raise SystemExit(f"unknown sweep: {', '.join(sorted(unknown))}")
+    commit = current_commit()
     for name in a.only or specs:
         spec = specs[name]
         seeds = range(a.first_seed, a.first_seed + (a.seeds or spec.seeds or 20))
@@ -42,7 +44,7 @@ def _sweep(a: argparse.Namespace) -> None:
         start = time.time()
         df = run_grid(base, seeds, spec.parameter, spec.values, a.workers)
         extra = {"seeds": list(seeds), "parameter": spec.parameter, "label": spec.label}
-        save_run(Path(a.out) / name, df, base, extra)
+        save_run(Path(a.out) / name, df, base, commit, extra)
         print(f"{name}: {len(df)} runs in {time.time() - start:.0f} s", flush=True)
 
 
@@ -54,10 +56,13 @@ def _plot(a: argparse.Namespace) -> None:
         df = pd.read_csv(runs)
         target = Path(a.figures) / f"{runs.parent.name}.png"
         plot_sweep(df, meta["label"], target)
+        plot_paired(df, meta["label"], target.with_name(f"{target.stem}_paired.png"))
+        paired_table(df).to_csv(target.with_name(f"{target.stem}_paired.csv"), index=False)
         summary = df.groupby(["value", "method"])[list(METRICS)].agg(["mean", "std"])
+        airtime = df.groupby("value")["airtime_load"].median().round(2).to_dict()
         summary.columns = ["_".join(c) for c in summary.columns]
         summary.round(6).to_csv(target.with_suffix(".csv"))
-        print(target)
+        print(target, "median airtime load:", airtime)
 
 
 def main(argv: list[str] | None = None) -> None:

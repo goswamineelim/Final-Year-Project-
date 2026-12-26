@@ -56,6 +56,9 @@ class ChannelConfig(_Base):
     min_distance_m: float = Field(10.0, ge=10)
     shadowing: bool = True
     fading: bool = True
+    los_model: Literal["rma", "elevation"] = Field(
+        "rma", description="elevation: Al-Hourani suburban model, which depends on altitude"
+    )
     ue_speed_mps: float = Field(0.83, ge=0)
     delay_spread_ns: float = Field(37.0, ge=0)
     rician_k_db: float = 7.0
@@ -65,7 +68,7 @@ class ChannelConfig(_Base):
 
 class TrafficConfig(_Base):
     users: int = Field(30, ge=1, le=500)
-    load: float = Field(1.0, gt=0, description="Offered bits / estimated cell capacity")
+    load: float = Field(1.0, gt=0, description="Offered bits / equal-share cell rate")
     mean_size_mb: float | None = Field(None, gt=0, description="Overrides load when set")
     size_cv: float = Field(1.0, ge=0, description="Coefficient of variation of file size")
     arrival_window: float = Field(0.8, ge=0, le=1, description="Arrivals fall in this part of T")
@@ -79,6 +82,9 @@ class SchedulerConfig(_Base):
     )
     admission_period_slots: int = Field(200, ge=1)
     safety_margin: float = Field(0.05, ge=0, lt=1)
+    battery_estimate_error: float = Field(
+        0.0, gt=-1, description="Relative error in the usable energy the scheduler believes in"
+    )
     rate_smoothing: float = Field(0.02, gt=0, le=1)
     objective: Literal["count", "bits"] = "count"
     endgame_order: Literal["srpt", "pf", "peak"] = "pf"

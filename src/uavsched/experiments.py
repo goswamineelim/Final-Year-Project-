@@ -25,6 +25,7 @@ METHODS: dict[str, tuple[str, dict[str, Any]]] = {
     "pf": ("pf", {}),
     "mr": ("mr", {}),
     "srpt": ("srpt", {}),
+    "srpt-ca": ("srpt-ca", {}),
     "endurance-count": ("endurance", {"objective": "count"}),
     "endurance-bits": ("endurance", {"objective": "bits"}),
 }
@@ -104,7 +105,7 @@ def load_sweep(path: str | Path) -> dict[str, Sweep]:
     return {name: Sweep(**spec) for name, spec in data.items()}
 
 
-def _commit() -> str:
+def current_commit() -> str:
     def git(*args: str) -> str:
         return subprocess.run(
             ["git", *args], capture_output=True, text=True, check=True
@@ -116,8 +117,11 @@ def _commit() -> str:
         return "unknown"
 
 
-def save_run(folder: Path, df: pd.DataFrame, cfg: SimConfig, extra: dict[str, Any]) -> None:
+def save_run(
+    folder: Path, df: pd.DataFrame, cfg: SimConfig, commit: str, extra: dict[str, Any]
+) -> None:
+    """Store results. Read ``commit`` before the runs start, so it names the code that ran."""
     folder.mkdir(parents=True, exist_ok=True)
     df.to_csv(folder / "runs.csv", index=False)
-    meta = {"config": cfg.model_dump(), "commit": _commit(), "version": __version__, **extra}
+    meta = {"config": cfg.model_dump(), "commit": commit, "version": __version__, **extra}
     (folder / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")

@@ -37,7 +37,7 @@ def test_paired_difference_uses_matching_seeds():
 
 def test_saved_run_can_be_rebuilt(tmp_path):
     df = run_grid(TINY, seeds=[0], workers=1)
-    save_run(tmp_path / "x", df, TINY, {"seeds": [0]})
+    save_run(tmp_path / "x", df, TINY, "abc", {"seeds": [0]})
     meta = json.loads((tmp_path / "x" / "meta.json").read_text())
     assert SimConfig.model_validate(meta["config"]) == TINY
     assert {"commit", "version", "seeds"} <= meta.keys()

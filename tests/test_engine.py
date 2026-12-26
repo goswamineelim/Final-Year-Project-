@@ -171,3 +171,53 @@ def test_fixed_traffic_does_not_grow_with_the_battery():
     assert np.array_equal(small.arrival_slot, large.arrival_slot)
     with pytest.raises(ValueError, match="after the drone"):
         build_scenario(base.with_value("service_time_s", 0.5), 0)
+
+
+def test_channel_aware_srpt_uses_each_users_good_groups():
+    """Two equal jobs, each strong on half the band: a channel-aware rule uses both halves."""
+    sc = flat_scenario([5e7, 5e7], snr_db=5.0)
+    sc.sinr_q[:, 0, :7] = 50
+    sc.sinr_q[:, 1, 7:] = 50
+    blind, aware = simulate(sc, "srpt"), simulate(sc, "srpt-ca")
+    assert aware.completion_slot.max() < blind.completion_slot.max()
+
+
+@pytest.mark.parametrize("name", SCHEDULERS)
+def test_shipped_defaults_match_reference(name):
+    sc = build_scenario(SimConfig(service_time_s=2.0), 11)
+    fast, slow = simulate(sc, name), simulate_reference(sc, name)
+    assert np.array_equal(fast.completion_slot, slow.completion_slot)
+    np.testing.assert_allclose(fast.delivered_bits, slow.delivered_bits, rtol=1e-9)
+
+
+@pytest.mark.parametrize("error", [-0.3, 0.5])
+def test_battery_error_matches_reference_and_changes_decisions(error):
+    base = SHORT.with_value("scheduler.endgame_s", None)
+    cfg = base.with_value("scheduler.battery_estimate_error", error)
+    sc = build_scenario(cfg, 1)
+    fast, slow = simulate(sc, "endurance"), simulate_reference(sc, "endurance")
+    np.testing.assert_allclose(fast.delivered_bits, slow.delivered_bits, rtol=1e-9)
+    exact = simulate(build_scenario(base, 1), "endurance")
+    assert not np.array_equal(fast.delivered_bits, exact.delivered_bits)
+
+
+def test_endurance_is_plain_pf_with_staggered_arrivals_that_all_fit():
+    cfg = SimConfig.model_validate({"service_time_s": 5.0, "traffic": {"load": 0.02}})
+    for seed in range(5):
+        sc = build_scenario(cfg, seed)
+        a, b = simulate(sc, "endurance"), simulate(sc, "pf")
+        if (b.completion_slot >= 0).all():
+            assert np.array_equal(a.completion_slot, b.completion_slot)
+
+
+def test_resources_never_exceed_the_band():
+    sc = build_scenario(SHORT, 4)
+    dl_slots = np.count_nonzero(sc.slot_share[np.arange(sc.n_slots) % 5])
+    for name in SCHEDULERS:
+        assert simulate(sc, name).prbs_used <= dl_slots * 106
+
+
+def test_airtime_load_by_hand():
+    sc = flat_scenario([1e6, 3e6])
+    want = 4e6 / cell_bits(sc)
+    assert summarize(sc, simulate(sc, "pf"))["airtime_load"] == pytest.approx(want)

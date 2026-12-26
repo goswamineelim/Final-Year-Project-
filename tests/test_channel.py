@@ -5,6 +5,7 @@ import pytest
 
 from uavsched.channel import (
     draw_users,
+    elevation_los_probability,
     generate_sinr_trace,
     mean_snr_db,
     rma_los_probability,
@@ -77,3 +78,32 @@ def test_snr_falls_with_distance():
     d = np.array([100.0, 900.0])
     s = mean_snr_db(cfg, d, np.array([True, True]), np.zeros(2))
     assert s[0] > s[1]
+
+
+def test_rma_nlos_hand_calculation():
+    # d3D = 1000 m removes the distance term; the rest is worked out by hand:
+    # 161.04 - 9.237 + 5.242 - 48.721 + 10.881 - 0.049 = 119.16 dB
+    d2d = math.sqrt(1000**2 - 98.5**2)
+    got = rma_path_loss_db(np.array([d2d]), np.array([False]), 100, 1.5, 3.5)[0]
+    assert got == pytest.approx(119.16, abs=0.05)
+
+
+def test_elevation_los_model_rises_with_altitude():
+    d = np.array([500.0])
+    p = [elevation_los_probability(d, h, 1.5)[0] for h in (50, 100, 150)]
+    assert p[0] < p[1] < p[2] <= 1
+    # 45 degrees, suburban: 1 / (1 + 4.88 exp(-0.43 (45 - 4.88)))
+    assert elevation_los_probability(np.array([98.5]), 100, 1.5)[0] == pytest.approx(1, abs=1e-5)
+
+
+def test_fading_correlation_in_time_and_frequency():
+    cfg = SimConfig()
+    t = generate_sinr_trace(
+        cfg, np.random.default_rng(1), np.array([10.0]), np.array([False]), 60_000
+    )
+    p = 10 ** (t[:, 0].astype(float) / 20)
+    # The power correlation of Rayleigh fading is the squared amplitude correlation.
+    rho_t = 0.908  # J0(2 pi * 9.69 Hz * 10 ms)
+    assert np.corrcoef(p[1:, 0], p[:-1, 0])[0, 1] == pytest.approx(rho_t**2, abs=0.03)
+    rho_f2 = 1 / (1 + (2 * math.pi * 8 * 360e3 * 37e-9) ** 2)
+    assert np.corrcoef(p[:, 0], p[:, 1])[0, 1] == pytest.approx(rho_f2, abs=0.03)
