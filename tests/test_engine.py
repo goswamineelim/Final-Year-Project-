@@ -1,0 +1,148 @@
+import numpy as np
+import pytest
+
+from tests.helpers import cell_bits, flat_scenario
+from uavsched.bound import offline_bound
+from uavsched.config import SimConfig
+from uavsched.engine import SCHEDULERS, simulate
+from uavsched.metrics import summarize
+from uavsched.reference import simulate_reference
+from uavsched.scenario import build_scenario
+
+SHORT = SimConfig.model_validate(
+    {
+        "service_time_s": 3.0,
+        "traffic": {"users": 8, "load": 1.3},
+        "scheduler": {"endgame_s": 1.5, "admission_period_slots": 40},
+    }
+)
+
+
+def ten_user_scenario(**kw):
+    """Ten equal downloads, and time to send only six of them plus a little slack."""
+    probe = flat_scenario([1.0] * 10)
+    return flat_scenario([cell_bits(probe) / 6.4] * 10, **kw)
+
+
+def test_ten_user_example_pf_finishes_none_ours_six():
+    sc = ten_user_scenario(scheduler={"endgame_s": 2.0, "admission_period_slots": 20})
+    pf = simulate(sc, "pf")
+    ours = simulate(sc, "endurance")
+    assert (pf.completion_slot >= 0).sum() == 0
+    assert (ours.completion_slot >= 0).sum() == 6
+    # Same radio, same data sent: only its usefulness changes.
+    assert pf.delivered_bits.sum() == pytest.approx(ours.delivered_bits.sum(), rel=0.01)
+
+
+@pytest.mark.parametrize("name", SCHEDULERS)
+@pytest.mark.parametrize("seed", [0, 1])
+def test_compiled_engine_matches_plain_python(name, seed):
+    sc = build_scenario(SHORT, seed)
+    fast, slow = simulate(sc, name), simulate_reference(sc, name)
+    assert np.array_equal(fast.completion_slot, slow.completion_slot)
+    np.testing.assert_allclose(fast.delivered_bits, slow.delivered_bits, rtol=1e-9)
+    assert fast.prbs_used == slow.prbs_used and fast.nacks == slow.nacks
+
+
+@pytest.mark.parametrize("order", ["pf", "srpt"])
+@pytest.mark.parametrize("objective", ["count", "bits"])
+def test_endurance_options_match_reference(order, objective):
+    cfg = SHORT.with_value("scheduler.endgame_order", order)
+    sc = build_scenario(cfg.with_value("scheduler.objective", objective), 5)
+    fast, slow = simulate(sc, "endurance"), simulate_reference(sc, "endurance")
+    assert np.array_equal(fast.completion_slot, slow.completion_slot)
+    np.testing.assert_allclose(fast.delivered_bits, slow.delivered_bits, rtol=1e-9)
+
+
+def test_endurance_equals_pf_with_endgame_off():
+    sc = build_scenario(SHORT.with_value("scheduler.endgame_s", 0.0), 3)
+    a, b = simulate(sc, "endurance"), simulate(sc, "pf")
+    assert np.array_equal(a.completion_slot, b.completion_slot)
+    assert np.array_equal(a.delivered_bits, b.delivered_bits)
+
+
+@pytest.mark.parametrize("name", SCHEDULERS)
+def test_resource_and_queue_limits(name):
+    sc = build_scenario(SHORT, 2)
+    res = simulate_reference(sc, name, log=True)
+    assert res.log is not None
+    for slot, groups in res.log:
+        assert groups.shape == (len(sc.rbg_prbs),)  # one owner at most per group
+        owners = groups[groups >= 0]
+        assert np.all(sc.arrival_slot[owners] <= slot)
+        assert sc.slot_share[slot % len(sc.slot_share)] > 0
+    assert np.all(res.delivered_bits <= sc.size_bits + 1e-6)
+    done = res.completion_slot >= 0
+    assert np.allclose(res.delivered_bits[done], sc.size_bits[done])
+    assert np.all(res.completion_slot[done] >= sc.arrival_slot[done])
+
+
+def test_same_seed_same_result_and_shared_channel():
+    a, b = build_scenario(SHORT, 7), build_scenario(SHORT, 7)
+    assert np.array_equal(a.sinr_q, b.sinr_q) and np.array_equal(a.size_bits, b.size_bits)
+    assert np.array_equal(simulate(a, "pf").delivered_bits, simulate(b, "pf").delivered_bits)
+    assert not np.array_equal(a.size_bits, build_scenario(SHORT, 8).size_bits)
+
+
+def test_pf_shares_time_equally_on_a_flat_channel():
+    sc = flat_scenario([1e12, 1e12], snr_db=[25.0, 5.0])
+    d = simulate(sc, "pf").delivered_bits
+    full = np.array([cell_bits(sc, 0), cell_bits(sc, 1)])
+    assert d / full == pytest.approx([0.5, 0.5], abs=0.03)
+
+
+def test_max_rate_starves_the_weak_user():
+    d = simulate(flat_scenario([1e12, 1e12], snr_db=[25.0, 5.0]), "mr").delivered_bits
+    assert d[1] == 0 and d[0] > 0
+
+
+def test_round_robin_gives_equal_resource_blocks():
+    sc = flat_scenario([1e12] * 7)
+    d = simulate(sc, "rr").delivered_bits
+    assert d == pytest.approx(np.full(7, d.mean()), rel=0.02)
+
+
+def test_srpt_serves_shortest_first():
+    sc = flat_scenario([3e7, 1e7, 2e7])
+    c = simulate(sc, "srpt").completion_slot
+    assert 0 <= c[1] < c[2] < c[0]
+
+
+@pytest.mark.parametrize("objective", ["count", "bits"])
+def test_offline_bound_holds_for_every_scheduler(objective):
+    for seed in range(4):
+        sc = build_scenario(SHORT, seed)
+        bound = offline_bound(sc, objective)
+        for name in SCHEDULERS:
+            m = summarize(sc, simulate(sc, name))
+            got = m["completed"] if objective == "count" else m["useful_bits"]
+            assert got <= bound * (1 + 1e-9)
+
+
+def test_offline_bound_is_tight_on_a_flat_channel():
+    assert offline_bound(ten_user_scenario(), "count") == pytest.approx(6.4, abs=0.1)
+
+
+def test_metrics_by_hand():
+    sc = flat_scenario([1e6, 1e15], arrivals=[0, 1000])
+    res = simulate(sc, "srpt")
+    m = summarize(sc, res)
+    assert m["completed"] == 1 and m["completed_share"] == 0.5
+    assert m["useful_bits"] == 1e6
+    assert m["useful_bits_per_joule"] == pytest.approx(1e6 / m["energy_j"])
+    assert m["energy_j"] == pytest.approx(1420.25 * 2.0, rel=1e-4)
+    t0 = 1e6 / ((res.completion_slot[0] + 1) * 0.0005)
+    t1 = res.delivered_bits[1] / 1.5
+    assert m["mean_throughput_bps"] == pytest.approx((t0 + t1) / 2)
+    assert m["jain"] == pytest.approx((t0 + t1) ** 2 / (2 * (t0**2 + t1**2)))
+
+
+def test_missing_scheduler_name_is_reported():
+    with pytest.raises(ValueError, match="unknown scheduler"):
+        simulate(flat_scenario([1e6]), "nope")
+
+
+@pytest.mark.parametrize("name", ["pf", "mr", "endurance"])
+def test_link_adaptation_keeps_losses_near_the_target(name):
+    sc = build_scenario(SimConfig(service_time_s=60.0), 0)
+    assert 0.05 < summarize(sc, simulate(sc, name))["nack_rate"] < 0.15

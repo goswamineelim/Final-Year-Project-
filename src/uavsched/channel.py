@@ -67,7 +67,9 @@ def rma_los_probability(d2d: FloatArray) -> FloatArray:
 
 def mean_snr_db(cfg: SimConfig, d2d: FloatArray, los: BoolArray, shadow: FloatArray) -> FloatArray:
     r = cfg.radio
-    loss = rma_path_loss_db(d2d, los, cfg.channel.altitude_m, cfg.channel.ue_height_m, r.carrier_ghz)
+    loss = rma_path_loss_db(
+        d2d, los, cfg.channel.altitude_m, cfg.channel.ue_height_m, r.carrier_ghz
+    )
     noise_dbm = -174 + 10 * math.log10(r.prbs * r.prb_hz) + r.ue_noise_figure_db
     return r.tx_power_dbm + r.gnb_antenna_gain_dbi - loss - shadow - noise_dbm
 

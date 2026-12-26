@@ -37,7 +37,7 @@ class RadioConfig(_Base):
     gnb_antenna_gain_dbi: float = 5.0
     ue_noise_figure_db: float = 9.0
     target_ber: float = Field(5e-5, gt=0, lt=0.2, description="Sets the gap to Shannon capacity")
-    olla_step_db: float = Field(0.5, ge=0)
+    olla_step_db: float = Field(0.1, ge=0, description="Back-off per fully lost slot")
     target_bler: float = Field(0.1, gt=0, lt=1)
 
     @property
