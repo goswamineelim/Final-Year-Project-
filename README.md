@@ -28,6 +28,10 @@ airtime available, and at 1.5 about 3.4 times.
 - **Useful data per joule** beats PF by 28% at load 1.0 but only equals max rate.
 - **Battery estimate:** an error of 5% keeps the lead. An estimate 25% too low loses to SRPT.
 
+- **Checked against ns-3:** on short overloaded flights ns-3 with 5G-LENA ranks ours, max rate, PF
+  and round robin in the same order. The lead over PF is 24.0 ± 6.3 points there and 22.5 ± 6.4 in
+  Python. The lead over max rate is less certain; see [ns3/README.md](ns3/README.md).
+
 Ranges are 95% confidence intervals on differences over the same flights. More in
 [docs/design.md](docs/design.md#findings).
 
