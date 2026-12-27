@@ -32,6 +32,7 @@ METRICS: dict[str, tuple[str, float]] = {
 
 def _curve(ax: Axes, df: pd.DataFrame, metric: str) -> None:
     label, scale = METRICS[metric]
+    numeric = pd.api.types.is_numeric_dtype(df["value"])
     for method, (name, colour, marker) in STYLE.items():
         part = df[df["method"] == method]
         if part.empty:
@@ -47,6 +48,8 @@ def _curve(ax: Axes, df: pd.DataFrame, metric: str) -> None:
             marker=marker,
             markersize=5,
             linewidth=1.6,
+            linestyle="-" if numeric else "none",
+            elinewidth=1.6,
             capsize=2,
         )
     ax.set_ylabel(label)
@@ -98,6 +101,7 @@ def paired_table(df: pd.DataFrame) -> pd.DataFrame:
 
 def plot_paired(df: pd.DataFrame, x_label: str, out: Path) -> None:
     """Gain of our scheduler over each baseline. Above zero means ours is better."""
+    numeric = pd.api.types.is_numeric_dtype(df["value"])
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
     panels = (("completed_share", "endurance-count"), ("useful_bits_per_joule", "endurance-bits"))
     for ax, (metric, ours) in zip(axes, panels, strict=True):
@@ -114,11 +118,13 @@ def plot_paired(df: pd.DataFrame, x_label: str, out: Path) -> None:
                 marker=marker,
                 markersize=5,
                 linewidth=1.6,
+                linestyle="-" if numeric else "none",
+                elinewidth=1.6,
                 capsize=2,
             )
         ax.axhline(0, color="black", linewidth=0.8)
         ax.set_title(f"{STYLE[ours][0]} minus baseline", fontsize=10)
-        ax.set_ylabel(f"Difference: {label}")
+        ax.set_ylabel(f"Difference: {label.replace('(%)', '(percentage points)')}")
         ax.set_xlabel(x_label)
         ax.grid(alpha=0.25)
         ax.spines[["top", "right"]].set_visible(False)

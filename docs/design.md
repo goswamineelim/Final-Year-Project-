@@ -43,6 +43,41 @@ All schedulers replay the same flights, so comparisons are paired by seed.
   distance from it is not proof of a poor scheduler.
 - **CQI delay 0** still has about 10% losses, because outer-loop adaptation aims for them.
 
+## Findings
+
+Differences are ours (`endurance-count`) minus the baseline in percentage points of downloads
+finished, with 95% confidence intervals over the same flights. Each sweep's full table is
+`docs/figures/<sweep>_paired.csv`.
+
+| Load | vs PF | vs max rate | vs SRPT | vs channel-aware SRPT |
+|---|---|---|---|---|
+| 0.25 | -0.4 ± 0.4 | 0.0 ± 0.0 | +0.1 ± 0.2 | 0.0 ± 0.0 |
+| 0.5 | 0.0 ± 0.6 | +1.1 ± 0.8 | +1.9 ± 0.8 | +1.0 ± 0.7 |
+| 0.75 | +3.8 ± 1.8 | +3.0 ± 1.1 | +3.1 ± 0.9 | +1.9 ± 1.0 |
+| 1.0 | +9.7 ± 2.0 | +3.8 ± 1.4 | +3.2 ± 1.0 | +2.1 ± 0.8 |
+| 1.5 | +20.8 ± 2.5 | +7.3 ± 2.2 | +2.3 ± 0.9 | +0.8 ± 1.0 |
+
+- **The gain over PF grows as time gets short.** With the same files, it is 24 points on a
+  300 Wh battery and nothing on 700 Wh or more. A heavier drone has the same effect as a
+  smaller battery.
+- **It costs the slowest users.** At load 1.0 the 5th-percentile throughput is 1.6 Mbit/s,
+  against 2.7 with PF and 1.1 with channel-aware SRPT.
+- **It costs speed.** Mean user throughput is 23 Mbit/s against 58 to 61 with SRPT, because
+  sharing keeps downloads open for longer. Jain's index is also slightly lower than SRPT's.
+- **It does not beat max rate on useful data per joule** at load 1.0 or above. This holds for
+  both of our variants. The gain there is over PF, by 28% at load 1.0.
+- **The battery estimate matters.** With a 5% error either way ours stays ahead of
+  channel-aware SRPT. At 10% it is level or barely ahead. At 25% too low it loses by 4 points,
+  though it still beats PF.
+- **The order inside the protected set matters.** With SRPT order inside, ours loses 1.3 ± 0.8
+  points to channel-aware SRPT. The lead over SRPT comes from combining protection with
+  channel-aware sharing, not from protection alone.
+- **Protecting only near the end is worse.** Active in the last 300 s only, ours is level with
+  channel-aware SRPT. In the last 60 s it is 3 points behind.
+- **Very old channel reports** (100 ms) remove the lead over SRPT but not the lead over PF.
+
+Many comparisons are shown, so a single interval that just misses zero is weak evidence.
+
 ## Limits
 
 - One drone at a fixed point, downlink only, ideal backhaul, no interference, no wind.

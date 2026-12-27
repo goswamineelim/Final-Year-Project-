@@ -5,6 +5,32 @@ schedulers ignore that deadline, so many downloads are cut off when the drone le
 project simulates the downlink slot by slot and compares standard schedulers with one that
 serves the downloads it can still finish before landing.
 
+## Results
+
+![Downloads finished, useful data, slowest users and fairness against load](docs/figures/load.png)
+
+Thirty users and 30 random flights per point. At load 1.0 the requests need about 2.3 times the
+airtime available, and at 1.5 about 3.4 times.
+
+| Scheduler | Finished of 30, load 1.0 | Finished of 30, load 1.5 | Slowest 5%, load 1.0 (Mbit/s) | Mean user, load 1.0 (Mbit/s) |
+|---|---|---|---|---|
+| Ours (`endurance-count`) | **26.0** | **22.9** | 1.6 | 23 |
+| Channel-aware SRPT | 25.4 | 22.7 | 1.1 | 58 |
+| SRPT | 25.0 | 22.2 | 0.3 | 61 |
+| Max rate | 24.9 | 20.7 | 1.1 | 50 |
+| Proportional fair | 23.1 | 16.7 | **2.7** | 18 |
+| Round robin | 20.4 | 14.5 | 1.2 | 16 |
+
+- **Against PF** ours finishes 9.7 ± 2.0 percentage points more downloads at load 1.0 and
+  20.8 ± 2.5 at 1.5. When everything fits (load 0.5 and below) there is no gain.
+- **Against channel-aware SRPT** the lead is small: 2.1 ± 0.8 points at load 1.0, and level at 1.5.
+- **Costs:** PF serves the slowest users better, and SRPT gives a much higher mean speed.
+- **Useful data per joule** beats PF by 28% at load 1.0 but only equals max rate.
+- **Battery estimate:** an error of 5% keeps the lead. An estimate 25% too low loses to SRPT.
+
+Ranges are 95% confidence intervals on differences over the same flights. More in
+[docs/design.md](docs/design.md#findings).
+
 ## Quick start
 
 Install [uv](https://docs.astral.sh/uv/), then:
