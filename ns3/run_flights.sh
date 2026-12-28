@@ -21,7 +21,7 @@ export -f run
 export folder program duration
 
 for flight in "$folder"/flight_*.csv; do
-    for scheduler in PF Endurance RR MR; do
+    for scheduler in Endurance SRPT MR PF RR; do
         printf '%s\0%s\0' "$flight" "$scheduler"
     done
 done | xargs -0 -n 2 -P "$jobs" bash -c 'run "$@"' _

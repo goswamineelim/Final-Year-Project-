@@ -5,6 +5,7 @@
 #include "ns3/simulator.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace ns3
@@ -55,6 +56,11 @@ NrMacSchedulerOfdmaEndurance::GetTypeId()
                           DoubleValue(0.05),
                           MakeDoubleAccessor(&NrMacSchedulerOfdmaEndurance::m_safetyMargin),
                           MakeDoubleChecker<double>(0, 1))
+            .AddAttribute("FinishBias",
+                          "Preference for downloads close to the end: 0 is none, 1 is SRPT",
+                          DoubleValue(0.25),
+                          MakeDoubleAccessor(&NrMacSchedulerOfdmaEndurance::m_finishBias),
+                          MakeDoubleChecker<double>(0, 1))
             .AddAttribute("RateSmoothing",
                           "Weight of the newest rate in the smoothed rate",
                           DoubleValue(0.02),
@@ -102,6 +108,7 @@ NrMacSchedulerOfdmaEndurance::AssignDLRBG(uint32_t symAvail, const ActiveUeMap& 
         m_lastAdmission = now;
         Admit(activeDl);
     }
+    Score(activeDl);
     return NrMacSchedulerOfdmaPF::AssignDLRBG(symAvail, activeDl);
 }
 
@@ -114,13 +121,14 @@ NrMacSchedulerOfdmaEndurance::UpdateRates(const ActiveUeMap& activeDl, bool cqiT
         for (const auto& [ue, request] : users)
         {
             const auto [it, isNew] = m_users.try_emplace(ue->m_rnti);
+            const double bytesPerSymbol =
+                m_dlAmc->GetPayloadSize(ue->m_dlMcs, ue->m_dlRank, resourceBlocks);
+            const double rate = bytesPerSymbol * 8 * m_symbolsPerSecond;
+            it->second.nowBps = rate;
             if (!isNew && !cqiTick)
             {
                 continue;
             }
-            const double bytesPerSymbol =
-                m_dlAmc->GetPayloadSize(ue->m_dlMcs, ue->m_dlRank, resourceBlocks);
-            const double rate = bytesPerSymbol * 8 * m_symbolsPerSecond;
             const double weight = isNew ? 1.0 : m_rateSmoothing;
             it->second.rateBps = (1 - weight) * it->second.rateBps + weight * rate;
         }
@@ -159,15 +167,38 @@ NrMacSchedulerOfdmaEndurance::Admit(const ActiveUeMap& activeDl) const
                              << " of " << need.size());
 }
 
+void
+NrMacSchedulerOfdmaEndurance::Score(const ActiveUeMap& activeDl) const
+{
+    for (const auto& [beam, users] : activeDl)
+    {
+        for (const auto& [ue, request] : users)
+        {
+            auto& state = m_users.at(ue->m_rnti);
+            const double queueBits = std::max(ue->GetTotalDlBuffer(), 1U) * 8.0;
+            if (m_protected.count(ue->m_rnti) > 0)
+            {
+                const double need = queueBits / state.rateBps;
+                state.score = state.nowBps / state.rateBps / std::pow(need, m_finishBias);
+            }
+            else
+            {
+                state.score = state.nowBps / queueBits;
+            }
+        }
+    }
+}
+
 std::function<bool(const NrMacSchedulerNs3::UePtrAndBufferReq& lhs,
                    const NrMacSchedulerNs3::UePtrAndBufferReq& rhs)>
 NrMacSchedulerOfdmaEndurance::GetUeCompareDlFn() const
 {
-    return [this, pf = NrMacSchedulerOfdmaPF::GetUeCompareDlFn()](const UePtrAndBufferReq& lhs,
-                                                                  const UePtrAndBufferReq& rhs) {
+    return [this](const UePtrAndBufferReq& lhs, const UePtrAndBufferReq& rhs) {
         const bool left = m_protected.count(lhs.first->m_rnti) > 0;
         const bool right = m_protected.count(rhs.first->m_rnti) > 0;
-        return left == right ? pf(lhs, rhs) : left;
+        return left == right ? m_users.at(lhs.first->m_rnti).score >
+                                   m_users.at(rhs.first->m_rnti).score
+                             : left;
     };
 }
 

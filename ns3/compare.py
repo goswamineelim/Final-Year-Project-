@@ -22,8 +22,9 @@ from uavsched.metrics import jain_index, mean_ci
 from uavsched.plots import STYLE
 from uavsched.scenario import Scenario, build_scenario
 
-METHODS = {"RR": "rr", "MR": "mr", "PF": "pf", "Endurance": "endurance"}
-LOOK = {"Endurance": "endurance-count", "MR": "mr", "PF": "pf", "RR": "rr"}
+METHODS = {"Endurance": "endurance", "SRPT": "srpt-ca", "MR": "mr", "PF": "pf", "RR": "rr"}
+LOOK = {**METHODS, "Endurance": "endurance-count"}  # names of the colours in uavsched.plots
+BASELINES = ("PF", "RR", "MR", "SRPT")
 
 
 def config(load: float, users: int, duration: float) -> SimConfig:
@@ -47,10 +48,9 @@ def metrics(
     speed = got_bits / (np.where(done, finish_s, t) - arrival_s)
     return {
         "finished": float(done.sum()),
-        # ns-3 counts a file as finished at 99%. This counts only files with every byte.
-        "every_byte": float((got_bits >= size_bits - 0.5).sum()),
         "useful_mbit": float(size_bits[done].sum()) / 1e6,
         "delivered_mbit": float(got_bits.sum()) / 1e6,
+        "mean_mbps": float(speed.mean()) / 1e6,
         "p5_mbps": float(np.percentile(speed, 5)) / 1e6,
         "jain": jain_index(speed),
     }
@@ -122,7 +122,7 @@ def report(a: argparse.Namespace) -> None:
     )
     keys = ["simulator", "load", "method"]
     means = both.groupby(keys).mean().drop(columns="seed")
-    paired = pd.concat([paired_gain(both, m) for m in ("finished", "every_byte")])
+    paired = pd.concat([paired_gain(both, m) for m in ("finished", "mean_mbps")])
     print(means.round(2).to_string())
     print(paired.round(2).to_string(index=False))
     both.to_csv(a.out / "both.csv", index=False)
@@ -133,17 +133,17 @@ def report(a: argparse.Namespace) -> None:
 
 
 def paired_gain(both: pd.DataFrame, metric: str) -> pd.DataFrame:
-    """Our files minus each baseline's on the same flights, with 95% confidence intervals."""
+    """Ours minus each baseline on the same flights, with 95% confidence intervals."""
     rows = []
     for (simulator, load), group in both.groupby(["simulator", "load"]):
         wide = group.pivot(index="seed", columns="method", values=metric)
-        for other in ("PF", "RR", "MR"):
+        for other in BASELINES:
             diff = (wide["Endurance"] - wide[other]).to_numpy()
             if np.isnan(diff).any():
                 raise SystemExit(f"{simulator} at load {load} is missing flights")
             mean, half = mean_ci(diff)
             rows.append((metric, simulator, load, other, mean, half, len(diff)))
-    columns = ["metric", "simulator", "load", "ours_minus", "files", "ci95", "flights"]
+    columns = ["metric", "simulator", "load", "ours_minus", "mean", "ci95", "flights"]
     return pd.DataFrame(rows, columns=columns)
 
 
@@ -158,8 +158,8 @@ def plot(both: pd.DataFrame, out: Path) -> None:
                 chosen = (both["method"] == method) & (both["simulator"] == simulator)
                 files = both.loc[chosen & (both["load"] == load), "finished"].to_numpy()
                 mean, half = mean_ci(files)
-                x = j + (i - 1.5) * 0.2
-                ax.bar(x, mean, 0.18, color=colour, label=name if j == 0 else None)
+                x = j + (i - 2) * 0.17
+                ax.bar(x, mean, 0.15, color=colour, label=name if j == 0 else None)
                 ax.errorbar(x, mean, yerr=half, color="black", linewidth=1, capsize=2)
                 ax.text(x, mean + half + 0.15, f"{mean:.1f}", ha="center", fontsize=9)
         ax.set_xticks([0, 1], ["Python", "ns-3"])
@@ -170,7 +170,7 @@ def plot(both: pd.DataFrame, out: Path) -> None:
         ax.spines[["top", "right"]].set_visible(False)
     axes[0][0].set_ylabel("Downloads finished of 10")
     handles, labels = axes[0][0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False)
+    fig.legend(handles, labels, loc="upper center", ncol=5, frameon=False)
     fig.tight_layout(rect=(0, 0, 1, 0.92))
     fig.savefig(out, dpi=160)
     plt.close(fig)

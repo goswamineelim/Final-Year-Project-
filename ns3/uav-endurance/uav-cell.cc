@@ -17,6 +17,7 @@
 #include "ns3/nr-module.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -34,9 +35,8 @@ namespace
 
 constexpr uint16_t PORT = 1234;
 constexpr uint32_t PACKET_BYTES = 1400;
-// A packet that fails every HARQ attempt is lost. A real app would ask for it again, so a file
-// counts as finished without the last percent, for every scheduler alike.
-constexpr double FINISHED_SHARE = 0.99;
+const Time REPAIR_PERIOD = MilliSeconds(100); // longer than any HARQ delay
+const Time PROBE_AFTER = Seconds(1);
 
 struct User
 {
@@ -45,8 +45,19 @@ struct User
     double shadowDb; //!< extra loss
     double arrival;  //!< seconds after take-off
     uint64_t size;   //!< bytes
-    uint64_t received{0};
-    double finish{-1}; //!< seconds after take-off, -1 if the drone left first
+    uint64_t received{0}; //!< bytes, each counted once
+    double finish{-1};    //!< seconds after take-off, -1 if the drone left first
+
+    // The app sends missing packets again. Every transmission has its own number and the path
+    // keeps the order, so a number is lost once a later one has been in for REPAIR_PERIOD.
+    Ptr<Socket> socket;
+    std::vector<uint32_t> chunkOf;  //!< file chunk carried by each transmission
+    std::vector<bool> hasChunk;     //!< chunks the phone holds
+    std::vector<bool> arrived;      //!< transmissions that reached the phone
+    uint32_t newest{0};             //!< one past the latest transmission that arrived
+    uint32_t settled{0};            //!< value of newest one period ago
+    uint32_t checked{0};            //!< transmissions before this one are dealt with
+    Time lastArrival;
 };
 
 /// Line of sight decided by Python and fixed for the flight.
@@ -107,23 +118,88 @@ ReadFlight(const std::string& path)
     return users;
 }
 
+uint32_t
+ChunkBytes(const User* user, uint32_t chunk)
+{
+    return std::min<uint64_t>(PACKET_BYTES, user->size - uint64_t{chunk} * PACKET_BYTES);
+}
+
+void
+SendChunk(User* user, uint32_t chunk)
+{
+    const auto number = static_cast<uint32_t>(user->chunkOf.size());
+    user->chunkOf.push_back(chunk);
+    user->arrived.push_back(false);
+    std::array<uint8_t, PACKET_BYTES> data{};
+    std::copy_n(reinterpret_cast<const uint8_t*>(&number), sizeof(number), data.begin());
+    const auto bytes = std::max<uint32_t>(ChunkBytes(user, chunk), sizeof(number));
+    user->socket->Send(Create<Packet>(data.data(), bytes));
+}
+
 /// Hand a whole file to the network. The short gap only avoids overflowing the wired queues.
 void
-SendFile(Ptr<Socket> socket, uint64_t left)
+SendFile(User* user, uint32_t chunk)
 {
-    const auto bytes = static_cast<uint32_t>(std::min<uint64_t>(left, PACKET_BYTES));
-    socket->Send(Create<Packet>(bytes));
-    if (left > bytes)
+    SendChunk(user, chunk);
+    if (chunk + 1 < user->hasChunk.size())
     {
-        Simulator::Schedule(MicroSeconds(2), &SendFile, socket, left - bytes);
+        Simulator::Schedule(MicroSeconds(2), &SendFile, user, chunk + 1);
     }
+}
+
+/// Send lost packets again. The phone's request itself is not simulated.
+void
+Repair(User* user)
+{
+    if (user->finish >= 0)
+    {
+        return;
+    }
+    for (; user->checked < user->settled; ++user->checked)
+    {
+        const uint32_t chunk = user->chunkOf[user->checked];
+        if (!user->arrived[user->checked] && !user->hasChunk[chunk])
+        {
+            SendChunk(user, chunk);
+        }
+    }
+    user->settled = user->newest;
+    // If the last packets are lost, nothing later shows it. One extra packet does.
+    if (Simulator::Now() - user->lastArrival >= PROBE_AFTER)
+    {
+        user->lastArrival = Simulator::Now();
+        const auto it = std::find(user->hasChunk.begin(), user->hasChunk.end(), false);
+        SendChunk(user, std::distance(user->hasChunk.begin(), it));
+    }
+    Simulator::Schedule(REPAIR_PERIOD, &Repair, user);
+}
+
+void
+StartDownload(User* user)
+{
+    user->hasChunk.assign((user->size + PACKET_BYTES - 1) / PACKET_BYTES, false);
+    user->lastArrival = Simulator::Now();
+    SendFile(user, 0);
+    Simulator::Schedule(REPAIR_PERIOD, &Repair, user);
 }
 
 void
 Received(User* user, Time takeOff, Ptr<const Packet> packet, const Address&)
 {
-    user->received += packet->GetSize();
-    if (user->finish < 0 && user->received >= FINISHED_SHARE * user->size)
+    uint32_t number = UINT32_MAX;
+    packet->CopyData(reinterpret_cast<uint8_t*>(&number), sizeof(number));
+    NS_ABORT_MSG_IF(number >= user->chunkOf.size(), "unknown packet number " << number);
+    user->lastArrival = Simulator::Now();
+    user->arrived[number] = true;
+    user->newest = std::max(user->newest, number + 1);
+    const uint32_t chunk = user->chunkOf[number];
+    if (user->hasChunk[chunk])
+    {
+        return;
+    }
+    user->hasChunk[chunk] = true;
+    user->received += ChunkBytes(user, chunk);
+    if (user->received == user->size)
     {
         user->finish = (Simulator::Now() - takeOff).GetSeconds();
     }
@@ -144,7 +220,7 @@ main(int argc, char* argv[])
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("flight", "CSV with one line per user, from ns3/compare.py", flight);
-    cmd.AddValue("scheduler", "RR, MR, PF or Endurance", scheduler);
+    cmd.AddValue("scheduler", "RR, MR, PF, SRPT or Endurance", scheduler);
     cmd.AddValue("out", "Result CSV", out);
     cmd.AddValue("duration", "Flight time the battery allows, in seconds", duration);
     cmd.AddValue("power", "Hover plus radio power, in watts", power);
@@ -204,10 +280,14 @@ main(int argc, char* argv[])
         ->GetObject<MatrixBasedChannelModel>()
         ->SetAttribute("ChannelConditionModel", PointerValue(los));
 
-    nr->SetSchedulerTypeId(TypeId::LookupByName("ns3::NrMacSchedulerOfdma" + scheduler));
-    if (scheduler == "Endurance")
+    // Without battery energy our scheduler protects nobody, which makes it channel-aware SRPT.
+    const bool srpt = scheduler == "SRPT";
+    const bool ours = srpt || scheduler == "Endurance";
+    nr->SetSchedulerTypeId(
+        TypeId::LookupByName("ns3::NrMacSchedulerOfdma" + (ours ? "Endurance" : scheduler)));
+    if (ours)
     {
-        nr->SetSchedulerAttribute("UsableEnergy", DoubleValue(duration * power));
+        nr->SetSchedulerAttribute("UsableEnergy", DoubleValue(srpt ? 0 : duration * power));
         nr->SetSchedulerAttribute("Power", DoubleValue(power));
         nr->SetSchedulerAttribute("TakeOff", TimeValue(takeOff));
     }
@@ -262,12 +342,9 @@ main(int argc, char* argv[])
         sink.Install(ues.Get(i)).Get(0)->TraceConnectWithoutContext(
             "Rx",
             MakeBoundCallback(&Received, &users[i], takeOff));
-        auto socket = Socket::CreateSocket(remoteHost, UdpSocketFactory::GetTypeId());
-        socket->Connect(InetSocketAddress(addresses.GetAddress(i), PORT));
-        Simulator::Schedule(takeOff + Seconds(users[i].arrival),
-                            &SendFile,
-                            socket,
-                            users[i].size);
+        users[i].socket = Socket::CreateSocket(remoteHost, UdpSocketFactory::GetTypeId());
+        users[i].socket->Connect(InetSocketAddress(addresses.GetAddress(i), PORT));
+        Simulator::Schedule(takeOff + Seconds(users[i].arrival), &StartDownload, &users[i]);
     }
 
     if (traces)
@@ -279,12 +356,13 @@ main(int argc, char* argv[])
     Simulator::Destroy();
 
     std::ofstream file(out);
-    file << std::setprecision(10) << "user,size_bytes,arrival_s,finish_s,received_bytes\n";
+    file << std::setprecision(10)
+         << "user,size_bytes,arrival_s,finish_s,received_bytes,packets,packets_sent\n";
     for (uint32_t i = 0; i < n; ++i)
     {
         const auto& u = users[i];
         file << i << ',' << u.size << ',' << u.arrival << ',' << u.finish << ',' << u.received
-             << '\n';
+             << ',' << u.hasChunk.size() << ',' << u.chunkOf.size() << '\n';
     }
     file.close();
     NS_ABORT_MSG_IF(!file, "cannot write " << out);
