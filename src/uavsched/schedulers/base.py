@@ -28,9 +28,13 @@ class SlotView:
     def pf_metric(self, user: int, group: int) -> float:
         return float(self.rates[user, group] / max(self.average_bits[user], 1e-9))
 
-    def peak_metric(self, user: int, group: int) -> float:
-        """Rate now relative to the user's own typical rate: high at its best moments."""
-        return float(self.rates[user, group] / max(self.cell_rate_bps[user], 1e-9))
+    def mixed_metric(self, user: int, group: int, bias: float) -> float:
+        """Rate now relative to the user's usual rate, raised for downloads close to the end."""
+        peak = float(self.rates[user, group] / max(self.cell_rate_bps[user], 1e-9))
+        return peak / self.time_needed(user) ** bias
+
+    def size_metric(self, user: int, group: int) -> float:
+        return float(self.rates[user, group] / self.queue_bits[user])
 
 
 class Scheduler(ABC):

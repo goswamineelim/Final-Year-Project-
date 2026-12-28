@@ -1,5 +1,5 @@
 # Each sweep changes one setting. `base` changes other settings for that sweep only.
-# Seeds start at 0. Seeds 1000 and up were used to choose the rule and are not reported.
+# Seeds start at 0. Seeds 1000 and up were used to choose and test the rule and are not reported.
 load:
   parameter: traffic.load
   values: [0.1, 0.25, 0.5, 0.75, 1.0, 1.5]
@@ -40,9 +40,13 @@ size_spread:
   label: Spread of file sizes (coefficient of variation)
 # Ablations: how much each part of the rule contributes.
 order:
-  parameter: scheduler.endgame_order
-  values: [srpt, pf, peak]
+  parameter: scheduler.protected_order
+  values: [srpt, pf, mixed]
   label: Order inside the protected set
+finish_bias:
+  parameter: scheduler.finish_bias
+  values: [0.0, 0.1, 0.25, 0.5, 1.0]
+  label: Preference for downloads close to the end (0 = none, 1 = channel-aware SRPT)
 endgame:
   parameter: scheduler.endgame_s
   values: [60, 150, 300, 600, 1200]

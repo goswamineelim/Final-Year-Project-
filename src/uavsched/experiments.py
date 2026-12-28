@@ -28,6 +28,9 @@ METHODS: dict[str, tuple[str, dict[str, Any]]] = {
     "srpt-ca": ("srpt-ca", {}),
     "endurance-count": ("endurance", {"objective": "count"}),
     "endurance-bits": ("endurance", {"objective": "bits"}),
+    # Ablations, in the tables but not in the figures.
+    "endurance-pf": ("endurance", {"protected_order": "pf", "leftover_order": "pf"}),
+    "endurance-blind": ("endurance", {"battery_estimate_error": 1000.0}),  # never runs out
 }
 
 

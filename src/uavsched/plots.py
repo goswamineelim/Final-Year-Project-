@@ -86,13 +86,14 @@ def plot_sweep(
 
 
 BASELINES = ("pf", "srpt", "srpt-ca", "mr")
+ABLATIONS = ("endurance-pf", "endurance-blind")
 
 
 def paired_table(df: pd.DataFrame) -> pd.DataFrame:
     """Endurance minus each baseline on the same flights, with 95% confidence intervals."""
     parts = []
     for ours in ("endurance-count", "endurance-bits"):
-        for baseline in BASELINES:
+        for baseline in (*BASELINES, *ABLATIONS):
             for metric in METRICS:
                 diff = paired_difference(df, metric, ours, baseline)
                 parts.append(diff.assign(method=ours, baseline=baseline, metric=metric))

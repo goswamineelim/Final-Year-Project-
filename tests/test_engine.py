@@ -16,6 +16,7 @@ SHORT = SimConfig.model_validate(
         "scheduler": {"endgame_s": 1.5, "admission_period_slots": 40},
     }
 )
+PF_SHARING = {"protected_order": "pf", "leftover_order": "pf"}
 
 
 def ten_user_scenario(**kw):
@@ -44,19 +45,23 @@ def test_compiled_engine_matches_plain_python(name, seed):
     assert fast.prbs_used == slow.prbs_used and fast.nacks == slow.nacks
 
 
-@pytest.mark.parametrize("order", ["pf", "srpt", "peak"])
+@pytest.mark.parametrize("order", ["mixed", "pf", "srpt"])
+@pytest.mark.parametrize("leftover", ["srpt-ca", "pf"])
 @pytest.mark.parametrize("objective", ["count", "bits"])
-def test_endurance_options_match_reference(order, objective):
-    cfg = SHORT.with_value("scheduler.endgame_order", order)
+def test_endurance_options_match_reference(order, leftover, objective):
+    cfg = SHORT.with_value("scheduler.protected_order", order)
+    cfg = cfg.with_value("scheduler.leftover_order", leftover)
     sc = build_scenario(cfg.with_value("scheduler.objective", objective), 5)
     fast, slow = simulate(sc, "endurance"), simulate_reference(sc, "endurance")
     assert np.array_equal(fast.completion_slot, slow.completion_slot)
     np.testing.assert_allclose(fast.delivered_bits, slow.delivered_bits, rtol=1e-9)
 
 
-def test_endurance_equals_pf_with_endgame_off():
-    sc = build_scenario(SHORT.with_value("scheduler.endgame_s", 0.0), 3)
-    a, b = simulate(sc, "endurance"), simulate(sc, "pf")
+@pytest.mark.parametrize("leftover", ["pf", "srpt-ca"])
+def test_without_protection_everyone_gets_the_leftover_order(leftover):
+    cfg = SHORT.with_value("scheduler.endgame_s", 0.0)
+    sc = build_scenario(cfg.with_value("scheduler.leftover_order", leftover), 3)
+    a, b = simulate(sc, "endurance"), simulate(sc, leftover)
     assert np.array_equal(a.completion_slot, b.completion_slot)
     assert np.array_equal(a.delivered_bits, b.delivered_bits)
 
@@ -154,8 +159,8 @@ def test_default_rule_solves_the_ten_user_example():
     assert (simulate(sc, "endurance").completion_slot >= 0).sum() == 6
 
 
-def test_endurance_is_plain_pf_while_every_download_fits():
-    sc = flat_scenario([1e6] * 5, service_s=4.0)
+def test_pf_sharing_is_plain_pf_while_every_download_fits():
+    sc = flat_scenario([1e6] * 5, service_s=4.0, scheduler=PF_SHARING)
     a, b = simulate(sc, "endurance"), simulate(sc, "pf")
     assert np.array_equal(a.completion_slot, b.completion_slot)
 
@@ -201,8 +206,10 @@ def test_battery_error_matches_reference_and_changes_decisions(error):
     assert not np.array_equal(fast.delivered_bits, exact.delivered_bits)
 
 
-def test_endurance_is_plain_pf_with_staggered_arrivals_that_all_fit():
-    cfg = SimConfig.model_validate({"service_time_s": 5.0, "traffic": {"load": 0.02}})
+def test_pf_sharing_is_plain_pf_with_staggered_arrivals_that_all_fit():
+    cfg = SimConfig.model_validate(
+        {"service_time_s": 5.0, "traffic": {"load": 0.02}, "scheduler": PF_SHARING}
+    )
     for seed in range(5):
         sc = build_scenario(cfg, seed)
         a, b = simulate(sc, "endurance"), simulate(sc, "pf")
@@ -221,3 +228,27 @@ def test_airtime_load_by_hand():
     sc = flat_scenario([1e6, 3e6])
     want = 4e6 / cell_bits(sc)
     assert summarize(sc, simulate(sc, "pf"))["airtime_load"] == pytest.approx(want)
+
+
+def test_full_finish_bias_is_channel_aware_srpt_while_every_download_fits():
+    """rate / usual rate / (queue / usual rate) = rate / queue, the channel-aware SRPT score."""
+    sc = flat_scenario([1e6, 3e6, 2e6], service_s=4.0, scheduler={"finish_bias": 1.0})
+    a, b = simulate(sc, "endurance"), simulate(sc, "srpt-ca")
+    assert (b.completion_slot >= 0).all()
+    assert np.array_equal(a.completion_slot, b.completion_slot)
+
+
+def test_finish_bias_closes_short_downloads_sooner():
+    sizes = [1e7, 2e7, 3e7, 4e7]
+    ours = flat_scenario(sizes, service_s=4.0)
+    shared = flat_scenario(sizes, service_s=4.0, scheduler=PF_SHARING)
+    a, b = simulate(ours, "endurance"), simulate(shared, "endurance")
+    assert (a.completion_slot >= 0).all() and (b.completion_slot >= 0).all()
+    assert a.completion_slot.mean() < b.completion_slot.mean()
+
+
+def test_battery_that_reads_empty_falls_back_to_channel_aware_srpt():
+    base = SHORT.with_value("scheduler.endgame_s", None)
+    sc = build_scenario(base.with_value("scheduler.battery_estimate_error", -0.9999), 1)
+    a, b = simulate(sc, "endurance"), simulate(sc, "srpt-ca")
+    assert np.array_equal(a.completion_slot, b.completion_slot)
