@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+# Raw simulation output is rebuilt from configs and seeds
+results/
+# Copyrighted papers stay out of the repo
+*.pdf

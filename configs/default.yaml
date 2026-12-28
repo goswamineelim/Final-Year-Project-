@@ -1,0 +1,5 @@
+# Every setting has a default in src/uavsched/config.py; list only what you want to change.
+service_time_s: 1200
+traffic:
+  users: 30
+  load: 1.0
