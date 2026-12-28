@@ -1,4 +1,4 @@
-"""The proposed scheduler: proportional fair among downloads that can finish before landing."""
+"""The proposed scheduler: serve the downloads that can still finish before landing."""
 
 import math
 
@@ -7,10 +7,11 @@ from .base import Scheduler, SlotView, best
 
 
 class Endurance(Scheduler):
-    """Protect a set of downloads that fits in the flight time left; share the rest by PF.
+    """Protect a set of downloads that fits in the flight time left and serve it first.
 
-    While every download fits, this is plain PF. Once the drone cannot finish them all, the
-    set shrinks to those it can finish.
+    Protected users get the cell when their channel is good by their own standards, with a mild
+    preference for downloads close to the end (``finish_bias``). Everyone else, or every user
+    when the battery estimate says no time is left, is served by channel-aware SRPT.
 
     Admission walks through users in priority order and keeps those whose time needed still
     fits the budget. ``count`` orders by shortest time and aims at finished users. ``bits``
@@ -50,9 +51,13 @@ class Endurance(Scheduler):
 
     def pick(self, view: SlotView, group: int, candidates: list[int]) -> int:
         protected = [u for u in candidates if u in self.admitted]
-        if protected and self.cfg.endgame_order == "srpt":
-            return best(protected, {u: -view.time_needed(u) for u in protected})
-        if protected and self.cfg.endgame_order == "peak":
-            return best(protected, {u: view.peak_metric(u, group) for u in protected})
         pool = protected or candidates
+        order = self.cfg.protected_order if protected else self.cfg.leftover_order
+        if order == "mixed":
+            bias = self.cfg.finish_bias
+            return best(pool, {u: view.mixed_metric(u, group, bias) for u in pool})
+        if order == "srpt":
+            return best(pool, {u: -view.time_needed(u) for u in pool})
+        if order == "srpt-ca":
+            return best(pool, {u: view.size_metric(u, group) for u in pool})
         return best(pool, {u: view.pf_metric(u, group) for u in pool})

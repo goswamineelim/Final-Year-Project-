@@ -12,8 +12,8 @@ from .scenario import Scenario
 
 SCHEDULERS = ("rr", "pf", "mr", "srpt", "srpt-ca", "endurance")
 _RR, _PF, _MR, _SRPT, _SRPT_CA, _ENDURANCE = range(6)
-_ORDERS = ("srpt", "pf", "peak")
-_ORDER_SRPT, _, _ORDER_PEAK = range(3)
+_ORDERS = ("mixed", "pf", "srpt")
+_ORDER_MIXED, _, _ORDER_SRPT = range(3)
 
 F = NDArray[np.float64]
 I = NDArray[np.int64]  # noqa: E741
@@ -69,6 +69,8 @@ def _run(
     margin: float,
     by_bits: bool,
     order: int,
+    bias: float,
+    leftover_srpt: bool,
 ) -> tuple[I, F, int, int, int]:
     n, groups = sinr_q.shape[1], sinr_q.shape[2]
     queue = size.copy()
@@ -154,10 +156,12 @@ def _run(
                     score = r / queue[i]
                 else:
                     first = kind == _ENDURANCE and admitted[i]
-                    if first and order == _ORDER_SRPT:
+                    if first and order == _ORDER_MIXED:
+                        score = r / max(cell_rate[i], 1e-9) / need[i] ** bias
+                    elif first and order == _ORDER_SRPT:
                         score = -need[i]
-                    elif first and order == _ORDER_PEAK:
-                        score = r / max(cell_rate[i], 1e-9)
+                    elif kind == _ENDURANCE and not first and leftover_srpt:
+                        score = r / queue[i]
                     else:
                         score = r / max(average[i], 1e-9)
                 if pick < 0 or (first and not pick_first) or (first == pick_first and score > top):
@@ -225,6 +229,8 @@ def simulate(sc: Scenario, name: str) -> Result:
         c.scheduler.admission_period_slots,
         c.scheduler.safety_margin,
         c.scheduler.objective == "bits",
-        _ORDERS.index(c.scheduler.endgame_order),
+        _ORDERS.index(c.scheduler.protected_order),
+        c.scheduler.finish_bias,
+        c.scheduler.leftover_order == "srpt-ca",
     )
     return Result(*out)

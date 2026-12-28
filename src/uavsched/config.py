@@ -87,7 +87,11 @@ class SchedulerConfig(_Base):
     )
     rate_smoothing: float = Field(0.02, gt=0, le=1)
     objective: Literal["count", "bits"] = "count"
-    endgame_order: Literal["srpt", "pf", "peak"] = "pf"
+    protected_order: Literal["mixed", "pf", "srpt"] = "mixed"
+    finish_bias: float = Field(
+        0.25, ge=0, le=1, description="mixed order: 0 rides channel peaks, 1 is channel-aware SRPT"
+    )
+    leftover_order: Literal["srpt-ca", "pf"] = "srpt-ca"
 
 
 class SimConfig(_Base):
