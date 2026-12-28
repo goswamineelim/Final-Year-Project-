@@ -76,6 +76,11 @@ finished, with 95% confidence intervals over the same flights. Each sweep's full
   channel-aware SRPT. In the last 60 s it is 3 points behind.
 - **Very old channel reports** (100 ms) remove the lead over SRPT but not the lead over PF.
 
+- **ns-3 gives the same order on short flights.** With 10 users, 30 s flights and load 1.5, ours
+  leads PF by 24.0 ± 6.3 points in ns-3 and 22.5 ± 6.4 in Python. It leads max rate by 9.0 ± 4.0
+  and 14.0 ± 5.3. If ns-3 must deliver every byte instead of 99%, the lead over max rate is gone
+  (2 ± 5) and the lead over PF stays. Details are in `ns3/README.md`.
+
 Many comparisons are shown, so a single interval that just misses zero is weak evidence.
 
 ## Limits
@@ -84,7 +89,8 @@ Many comparisons are shown, so a single interval that just misses zero is weak e
 - The scheduler knows each file's remaining size and, except in the battery-error sweep, the
   exact usable energy.
 - Lost data returns to the queue at once: no HARQ round trip or soft combining.
-- No TCP and no full protocol stack. Results have not been checked against ns-3.
+- No TCP and no full protocol stack. The ns-3 check covers short flights and RR, PF, max rate and
+  ours. SRPT and the other sweeps were run only here.
 - RMa was not made for drones, and its line-of-sight probability ignores height. The altitude
   sweep uses the Al-Hourani suburban line-of-sight model instead.
 - Max-rate ties go to the user who arrived first.
