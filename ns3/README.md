@@ -6,7 +6,7 @@ schedulers the same way.
 
 | File | Purpose |
 |---|---|
-| `uav-endurance/endurance-scheduler.*` | Our scheduler and the battery deadline, built on the PF scheduler of 5G-LENA |
+| `uav-endurance/endurance-scheduler.*` | Our scheduler and the battery deadline, built on 5G-LENA. Without a battery it is channel-aware SRPT |
 | `uav-endurance/uav-cell.cc` | One flight |
 | `compare.py` | Writes the flights, runs them in Python and compares the results |
 | `run_flights.sh` | Runs every flight with every scheduler in ns-3 |
@@ -16,25 +16,24 @@ schedulers the same way.
 ![Downloads finished in Python and ns-3 at light and heavy load](../docs/figures/ns3.png)
 
 Twenty random flights of 30 s with 10 users. When the cell is overloaded (load 1.5) both simulators
-give the same order: ours, max rate, PF, round robin. At light load (0.3) all four are level.
+put ours and channel-aware SRPT first, then max rate, PF and round robin. At light load (0.3) all five
+are level.
 
 Ours minus each baseline at load 1.5, in percentage points of downloads finished with 95%
 confidence intervals over the same flights:
 
-| | vs PF | vs round robin | vs max rate |
-|---|---|---|---|
-| Python | +22.5 ± 6.4 | +29.0 ± 5.5 | +14.0 ± 5.3 |
-| ns-3 | +24.0 ± 6.3 | +27.0 ± 6.1 | +9.0 ± 4.0 |
+| | vs PF | vs round robin | vs max rate | vs channel-aware SRPT |
+|---|---|---|---|---|
+| Python | +22.5 ± 6.4 | +29.0 ± 5.5 | +14.0 ± 5.3 | +2.0 ± 1.9 |
+| ns-3 | +27.0 ± 6.5 | +30.5 ± 6.3 | +11.5 ± 4.4 | +0.5 ± 1.8 |
 
-**The lead over max rate depends on what counts as finished.** ns-3 counts a file at 99% of its
-bytes (see below). If every byte must arrive, the lead over max rate at load 1.5 is 2 ± 5 points,
-which is level, and at light load ours is about 7 points behind both max rate and round robin.
-PF, which our rule uses to share the cell, falls by about as much, so the lead over PF hardly
-changes (+22.5 ± 5.7).
+**ns-3 does not show a lead over SRPT.** The two finish the same number in 17 of 20 flights. The lead
+in the main results is about 2 points, too small to see with 20 short flights of 10 users.
 
-The 99% rule was chosen after trial flights showed files stuck above 99.8%, before the runs above.
+Mean user speed at load 1.5 in ns-3 is 55 Mbit/s with ours, 59 with SRPT, 47 with max rate and 20 with
+PF. Python gives 51, 57, 42 and 22.
 
-The check covers short flights with small files. SRPT and the other sweeps were run in Python only.
+The check covers short flights with small files. The other sweeps were run in Python only.
 Full tables: `docs/figures/ns3.csv` and `docs/figures/ns3_paired.csv`.
 
 ## What is shared and what is not
@@ -51,8 +50,12 @@ Settings that matter:
   acknowledgement from weak users, and their downloads stop.
 - **RLC UM instead of AM.** In 5G-LENA v5.4, AM reports sent but unconfirmed data as waiting. When a
   file ends that can stay with the scheduler, which then keeps giving the finished user empty slots.
-- **A file is finished at 99%.** A few packets fail every retransmission. A real app would ask for
-  them again; the model has no app, so the last percent is ignored for every scheduler.
+- **Lost packets are sent again.** A few packets fail every radio retransmission. A packet counts as
+  lost once a later one has been in for 100 ms, and after 1 s of silence one extra packet is sent. A
+  file is finished only when every byte has arrived. The phone's request for the packet is not
+  simulated. Under 0.1% of packets are sent again.
+- **One rate for the whole band.** 5G-LENA's default is a single channel report per user, so ours and
+  SRPT choose users by that. The Python model has a report for each resource-block group.
 - **No beamforming**, so users can share a slot in frequency, as in the Python model.
 
 ## Steps
@@ -73,12 +76,12 @@ Then, from the root of this repository:
 
 ```bash
 uv run python ns3/compare.py export
-bash ns3/run_flights.sh results/ns3 6
+bash ns3/run_flights.sh results/ns3 5
 uv run python ns3/compare.py report
 ```
 
-The 160 runs took 70 minutes with 6 at a time on a 16-thread laptop. The script skips finished runs,
-so it can be stopped and started again. Use fewer at a time if memory runs short. `report` prints
+The 200 runs take about two hours with 5 at a time on a 16-thread laptop. The script skips finished
+runs, so it can be stopped and started again. Use fewer at a time if memory runs short. `report` prints
 the tables and writes the figure to `docs/figures/`.
 
 Set `NS3_DIR` if ns-3 is not in `~/fyp/ns-3`.

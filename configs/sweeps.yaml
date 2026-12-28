@@ -46,7 +46,7 @@ order:
 finish_bias:
   parameter: scheduler.finish_bias
   values: [0.0, 0.1, 0.25, 0.5, 1.0]
-  label: Preference for downloads close to the end (0 = none, 1 = channel-aware SRPT)
+  label: Preference for downloads close to the end
 endgame:
   parameter: scheduler.endgame_s
   values: [60, 150, 300, 600, 1200]
